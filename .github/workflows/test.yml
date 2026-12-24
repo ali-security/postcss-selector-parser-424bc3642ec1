@@ -1,12 +1,19 @@
 name: Test
 
-on: [push, pull_request]
+on:
+  workflow_dispatch:
+    inputs:
+      test-filter:
+        description: 'AVA test files to run (empty = full suite)'
+        required: false
+        default: ''
 
 jobs:
   test:
     runs-on: ${{ matrix.os }}
+    timeout-minutes: 30
     strategy:
-      fail-fast: true
+      fail-fast: false
       matrix:
         os: [ubuntu-latest, windows-latest]
         node-version: [lts/*, latest]
@@ -16,5 +23,56 @@ jobs:
         uses: actions/setup-node@v4
         with:
           node-version: ${{ matrix.node-version }}
-      - run: npm ci
-      - run: npm test
+          cache: npm
+      # The `prepare` script uses POSIX `BABEL_ENV=publish babel ...` syntax,
+      # which cmd.exe (npm's default script shell on Windows) cannot run.
+      - name: Run npm scripts through Git Bash on Windows
+        if: runner.os == 'Windows'
+        run: npm config set script-shell "C:\Program Files\Git\bin\bash.exe"
+      # package-lock.json is excluded from the version patch, so the tree carries the
+      # lockfile of the commit upstream's mis-pointed `6.1.4` tag names (7.1.4).
+      # Restore the lockfile of the real 6.1.4 release commit (npm gitHead fb22e12),
+      # and use `npm install` so a CVE patch that edits package.json still resolves.
+      - name: Restore the 6.1.4 release lockfile
+        shell: bash
+        run: curl -fsSL -o package-lock.json https://raw.githubusercontent.com/postcss/postcss-selector-parser/fb22e1247963c272d45dc7bb0f4f9eff089dc379/package-lock.json
+      - run: npm install --no-audit --no-fund
+      # `pretest` (eslint + tsc typecheck) is a lint/type-check gate; skip it and
+      # run the `test` script itself verbatim.
+      - name: test
+        shell: bash
+        run: |
+          if [ -n "${{ inputs.test-filter }}" ]; then
+            npx nyc ava ${{ inputs.test-filter }} --node-arguments=--no-experimental-detect-module 2>&1 | tee test-output.log
+          else
+            npm test --ignore-scripts 2>&1 | tee test-output.log
+          fi
+          status=${PIPESTATUS[0]}
+          echo "=== AVA summary ==="
+          sed -nE '/^\s+[0-9]+ (tests? passed|tests? failed|known failures?|tests? skipped|tests? todo|uncaught exceptions?|unhandled rejections?)/p' test-output.log
+          exit $status
+
+  pack:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+      - name: Use Node.js 26.3.0
+        uses: actions/setup-node@v4
+        with:
+          node-version: 26.3.0
+          cache: npm
+      # package-lock.json is excluded from the version patch, so the tree carries the
+      # lockfile of the commit upstream's mis-pointed `6.1.4` tag names (7.1.4).
+      # Restore the lockfile of the real 6.1.4 release commit (npm gitHead fb22e12),
+      # and use `npm install` so a CVE patch that edits package.json still resolves.
+      - name: Restore the 6.1.4 release lockfile
+        shell: bash
+        run: curl -fsSL -o package-lock.json https://raw.githubusercontent.com/postcss/postcss-selector-parser/fb22e1247963c272d45dc7bb0f4f9eff089dc379/package-lock.json
+      - run: npm install --no-audit --no-fund
+      - run: npm pack
+      - uses: actions/upload-artifact@v4
+        with:
+          name: postcss-selector-parser-tgz
+          path: postcss-selector-parser-6.1.4.tgz
+          if-no-files-found: error

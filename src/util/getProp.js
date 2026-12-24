@@ -1,13 +1,13 @@
-export default function getProp(obj, ...props) {
-  while (props.length > 0) {
-    const prop = props.shift();
+export default function getProp (obj, ...props) {
+    while (props.length > 0) {
+        const prop = props.shift();
 
-    if (!obj[prop]) {
-      return undefined;
+        if (!obj[prop]) {
+            return undefined;
+        }
+
+        obj = obj[prop];
     }
 
-    obj = obj[prop];
-  }
-
-  return obj;
+    return obj;
 }
